@@ -1,0 +1,61 @@
+body {
+  font-family: arial, sans-serif;
+  font-size: 16px;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+table {
+  border-spacing: 0;
+  border-collapse: collapse;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+th, td {
+  border: 1px solid #888;
+  padding: 1px 4px;
+}
+
+th {
+  font-weight: normal;
+  text-align: left;
+}
+
+.ja {
+  background-color: rgb(220, 255, 220);
+  text-align: center;
+}
+
+.nej {
+  background-color: rgb(255, 220, 220);
+  text-align: center;
+}
+
+.kanske {
+  background-color: rgb(255, 255, 220);
+  text-align: center;
+}
+
+.none {
+  background-color: rgb(245, 245, 255);
+  text-align: center;
+}
+
+fieldset.date {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.setdate {
+  float: left;
+  width: 12em;
+  padding: 0;
+}
+
+.error {
+  color: rgb(160, 0, 0);
+}

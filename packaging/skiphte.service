@@ -1,0 +1,70 @@
+[Unit]
+Description=skiphte: pedell attendance planning
+Documentation=https://github.com/jsol/skiphte
+Requires=skiphte.socket
+After=skiphte.socket
+
+[Service]
+# sd_socket sends READY=1 once the database is open and the listener is up.
+Type=notify
+ExecStart=/usr/bin/skiphte
+Restart=on-failure
+TimeoutStopSec=20
+
+# Dates are "today" and "this year" in this time zone.
+Environment=TZ=Europe/Stockholm
+# The URL path served, e.g. SKIPHTE_PATH=/skiphte (default /). Set it in
+# /etc/default/skiphte or a drop-in.
+EnvironmentFile=-/etc/default/skiphte
+# The database: /var/lib/skiphte/skiphte.db (the only writable path).
+StateDirectory=skiphte
+StateDirectoryMode=0700
+WorkingDirectory=%S/skiphte
+
+# --- Identity ---
+DynamicUser=yes
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+KeyringMode=private
+
+# --- Network: HTTP arrives on the socket from skiphte.socket; nothing else. ---
+RestrictAddressFamilies=AF_UNIX
+SocketBindDeny=any
+PrivateNetwork=yes
+
+# --- Filesystem ---
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+NoExecPaths=/
+ExecPaths=/usr/bin/skiphte
+
+# --- Kernel and namespaces ---
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+
+# --- System calls ---
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

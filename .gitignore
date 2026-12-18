@@ -1,0 +1,4 @@
+/skiphte
+*.db
+*.db-wal
+*.db-shm
