@@ -14,7 +14,7 @@
 <tr><th>Pedell</th>{{range .Columns}}<th title="{{.Date}} ({{.Weekday}})">{{.Short}}</th>{{end}}</tr>
 </thead>
 <tbody>
-{{range .Rows}}<tr><th>{{.Pedell}}.0</th>{{range .Cells}}<td class="{{.Class}}">{{.Text}}</td>{{end}}</tr>
+{{range .Rows}}<tr><th>{{.Pedell.ID}}.0 {{.Pedell.Name}}</th>{{range .Cells}}<td class="{{.Class}}">{{.Text}}</td>{{end}}</tr>
 {{end}}</tbody>
 <tfoot>
 <tr><th>Totalt:</th>{{range .Totals}}<td class="{{.Class}}">{{.Text}}</td>{{end}}</tr>
@@ -22,27 +22,40 @@
 </table>
 </div>
 
+{{if .Pedells}}
 <form method="get" action="{{path "/"}}">
 <p><label for="pedell">Välj pedell att ange närvaro för:</label>
 <select name="pedell" id="pedell">{{range .Pedells}}
-<option value="{{.}}"{{if eq . $.Selected}} selected{{end}}>{{.}}.0</option>{{end}}
+<option value="{{.ID}}"{{if eq .ID $.SelectedID}} selected{{end}}>{{.ID}}.0 {{.Name}}</option>{{end}}
 </select>
 <button type="submit">Redigera</button></p>
 </form>
+{{else}}
+<p>Inga pedeller än: lägg till dem under "Ny pedell".</p>
+{{end}}
 
 {{if .Selected}}
 <form method="post" action="{{path "/attendance"}}">
-<p>Pedell {{.Selected}}.0 kan följande datum:</p>
+<p>Pedell {{.Selected.ID}}.0 {{.Selected.Name}} kan följande datum:</p>
 {{range .Edit}}{{$d := .Date}}
 <fieldset class="date">
 <legend class="setdate">{{.Date}} ({{.Weekday}}):</legend>
 {{range .Choices}}<label><input type="radio" name="{{$d}}" value="{{.Status}}"{{if .Checked}} checked{{end}}> {{.Status}}</label>
 {{end}}</fieldset>
 {{end}}
-<input type="hidden" name="pedell" value="{{.Selected}}">
+<input type="hidden" name="pedell" value="{{.Selected.ID}}">
 <p><button type="submit">spara</button></p>
 </form>
 {{end}}
+
+<form method="post" action="{{path "/pedells"}}">
+<p>Ny pedell:<br>
+<label for="newid">Id</label>
+<input type="number" name="id" id="newid" required min="1" step="1" value="{{.NextID}}" class="id">
+<label for="newname">Namn</label>
+<input type="text" name="name" id="newname" required maxlength="50" pattern="[A-Za-zÅÄÖåäö \-]+" title="Högst 50 tecken: bokstäver a–ö, mellanslag och bindestreck" autocomplete="off">
+<button type="submit">Lägg till</button></p>
+</form>
 
 <form method="post" action="{{path "/dates"}}">
 <p><label for="adddate">Nytt datum:</label><br>

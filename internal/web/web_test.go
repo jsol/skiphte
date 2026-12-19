@@ -95,29 +95,58 @@ func lacks(t *testing.T, what, body string, unwanted ...string) {
 	}
 }
 
-func TestPedellCount(t *testing.T) {
-	for _, c := range []struct {
-		date string
-		want int
-	}{
-		{"2026-06-30", 33},
-		{"2026-07-01", 34},
-		{"2026-12-31", 34},
-		{"1993-07-01", 1},
-	} {
-		d, _ := time.ParseInLocation(isoDate, c.date, time.Local)
-		if got := pedellCount(d); got != c.want {
-			t.Errorf("pedellCount(%s) = %d, want %d", c.date, got, c.want)
+func TestValidName(t *testing.T) {
+	for _, n := range []string{"Anna", "Åsa Öberg", "Per-Erik Ärlig", "x", strings.Repeat("ö", 50)} {
+		if !validName(n) {
+			t.Errorf("validName(%q) = false", n)
 		}
 	}
+	for _, n := range []string{"", " ", "-", "André", "Anna2", "Anna!", "<b>", "Anna\tB", strings.Repeat("ö", 51)} {
+		if validName(n) {
+			t.Errorf("validName(%q) = true", n)
+		}
+	}
+}
+
+func TestPedells(t *testing.T) {
+	e := newEnv(t)
+
+	_, body := e.get("/")
+	contains(t, "no pedells", body, "Inga pedeller än", `name="id" id="newid" required min="1" step="1" value="1"`)
+	lacks(t, "no pedells", body, `<select name="pedell"`)
+
+	expectRedirect(t, "add", e.post("/pedells", url.Values{"id": {"33"}, "name": {"  Åsa   Öberg-Ärlig "}}), "/?pedell=33")
+	expectRedirect(t, "add lower id", e.post("/pedells", url.Values{"id": {"4"}, "name": {"Per"}}), "/?pedell=4")
+	expectRedirect(t, "taken id", e.post("/pedells", url.Values{"id": {"33"}, "name": {"Någon"}}), "/?error=taken")
+	for _, id := range []string{"0", "-1", "x", "", "1.5", "99999999999999999999"} {
+		expectRedirect(t, "bad id "+id, e.post("/pedells", url.Values{"id": {id}, "name": {"Anna"}}), "/?error=id")
+	}
+	for _, name := range []string{"", "   ", "André", "Anna<script>", strings.Repeat("a", 51)} {
+		expectRedirect(t, "bad name "+name, e.post("/pedells", url.Values{"id": {"40"}, "name": {name}}), "/?error=name")
+	}
+	expectRedirect(t, "50 characters", e.post("/pedells", url.Values{"id": {"34"}, "name": {strings.Repeat("ä", 50)}}), "/?pedell=34")
+
+	_, body = e.get("/?pedell=33")
+	contains(t, "listed in id order", body,
+		"<th>4.0 Per</th>", "<th>33.0 Åsa Öberg-Ärlig</th>", "<th>34.0 "+strings.Repeat("ä", 50)+"</th>",
+		`<option value="33" selected>33.0 Åsa Öberg-Ärlig</option>`,
+		"Pedell 33.0 Åsa Öberg-Ärlig kan följande datum:",
+		`value="35"`) // next suggested id
+	if strings.Index(body, "<th>4.0 Per</th>") > strings.Index(body, "<th>33.0") {
+		t.Fatal("pedells not in id order")
+	}
+	lacks(t, "refused", body, "Någon", "40.0")
+	_, body = e.get("/?error=taken")
+	contains(t, "taken message", body, "Det finns redan en pedell med det id:t.")
 }
 
 func TestFlow(t *testing.T) {
 	e := newEnv(t)
 
-	_, body := e.get("/")
-	contains(t, "empty page", body, "<th>1.0</th>", "<th>33.0</th>")
-	lacks(t, "empty page", body, "<th>34.0</th>")
+	for _, p := range []struct{ id, name string }{{"1", "Ett"}, {"3", "Tre"}, {"7", "Sju"}} {
+		e.post("/pedells", url.Values{"id": {p.id}, "name": {p.name}})
+	}
+	var body string
 
 	expectRedirect(t, "add", e.post("/dates", url.Values{"date": {"2026-04-05"}}), "/")
 	expectRedirect(t, "add, no leading zeros", e.post("/dates", url.Values{"date": {"2026-5-3"}}), "/")
@@ -140,7 +169,7 @@ func TestFlow(t *testing.T) {
 
 	// Pedell 3 edits: no radios checked yet.
 	_, body = e.get("/?pedell=3")
-	contains(t, "edit form", body, "Pedell 3.0 kan följande datum:", `<option value="3" selected>3.0</option>`,
+	contains(t, "edit form", body, "Pedell 3.0 Tre kan följande datum:", `<option value="3" selected>3.0 Tre</option>`,
 		`name="2026-04-05" value="kanske">`)
 	lacks(t, "nothing checked", body, "checked")
 
@@ -156,19 +185,19 @@ func TestFlow(t *testing.T) {
 	_, body = e.get("/?pedell=3")
 	contains(t, "saved", body,
 		`name="2026-04-05" value="ja" checked>`, `name="2026-05-03" value="nej" checked>`,
-		"<tr><th>3.0</th><td class=\"ja\">ja</td><td class=\"nej\">nej</td></tr>",
-		"<tr><th>7.0</th><td class=\"kanske\">kanske</td><td class=\"none\">-</td></tr>",
-		"<tr><th>1.0</th><td class=\"none\">-</td><td class=\"none\">-</td></tr>",
+		"<tr><th>3.0 Tre</th><td class=\"ja\">ja</td><td class=\"nej\">nej</td></tr>",
+		"<tr><th>7.0 Sju</th><td class=\"kanske\">kanske</td><td class=\"none\">-</td></tr>",
+		"<tr><th>1.0 Ett</th><td class=\"none\">-</td><td class=\"none\">-</td></tr>",
 		// One "ja" on 5/4 is the most, none on 3/5 the fewest.
 		"<tr><th>Totalt:</th><td class=\"ja\">1</td><td class=\"nej\">0</td></tr>")
 
 	// Changing an answer updates it.
 	e.post("/attendance", url.Values{"pedell": {"3"}, "2026-04-05": {"kanske"}})
 	_, body = e.get("/")
-	contains(t, "changed", body, "<tr><th>3.0</th><td class=\"kanske\">kanske</td><td class=\"nej\">nej</td></tr>")
+	contains(t, "changed", body, "<tr><th>3.0 Tre</th><td class=\"kanske\">kanske</td><td class=\"nej\">nej</td></tr>")
 
 	// Unknown pedells are refused.
-	for _, p := range []string{"0", "34", "x", ""} {
+	for _, p := range []string{"0", "2", "34", "x", ""} {
 		if resp := e.post("/attendance", url.Values{"pedell": {p}, "2026-04-05": {"ja"}}); resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("pedell %q: %d", p, resp.StatusCode)
 		}
@@ -181,7 +210,7 @@ func TestFlow(t *testing.T) {
 	lacks(t, "deleted", body, "2026-04-05")
 	e.post("/dates", url.Values{"date": {"2026-04-05"}})
 	_, body = e.get("/")
-	contains(t, "re-added", body, "<tr><th>3.0</th><td class=\"none\">-</td><td class=\"nej\">nej</td></tr>")
+	contains(t, "re-added", body, "<tr><th>3.0 Tre</th><td class=\"none\">-</td><td class=\"nej\">nej</td></tr>")
 }
 
 func TestTotalsColours(t *testing.T) {
@@ -266,13 +295,14 @@ func TestBasePath(t *testing.T) {
 		t.Fatalf("base without slash: %d → %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 
+	expectRedirect(t, "add pedell", e.post("/pedell/skiphte/pedells", url.Values{"id": {"3"}, "name": {"Tre"}}), "/pedell/skiphte/?pedell=3")
 	resp, body := e.get("/pedell/skiphte/")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("base: %d", resp.StatusCode)
 	}
 	contains(t, "links under the base", body,
 		`href="/pedell/skiphte/static/style.css?v=`+staticVersion+`"`,
-		`action="/pedell/skiphte/"`, `action="/pedell/skiphte/dates"`, `action="/pedell/skiphte/dates/delete"`)
+		`action="/pedell/skiphte/"`, `action="/pedell/skiphte/pedells"`, `action="/pedell/skiphte/dates"`, `action="/pedell/skiphte/dates/delete"`)
 	if resp, _ := e.get("/pedell/skiphte/static/style.css"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("style.css: %d", resp.StatusCode)
 	}

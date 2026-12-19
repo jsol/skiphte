@@ -59,3 +59,7 @@ fieldset.date {
 .error {
   color: rgb(160, 0, 0);
 }
+
+input.id {
+  width: 4em;
+}

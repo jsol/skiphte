@@ -1,14 +1,16 @@
 # skiphte
 
 Pedellskiphte: one page showing which pedells can come on which of the
-planned dates. Pedell N.0 exists once N full years have passed since
-1 July 1992.
+planned dates.
 
 - The table lists every pedell and every date from today on, with their
   answer (ja, nej, kanske or -) and, per date, the number of "ja": most in
   green, fewest in red.
 - "Redigera" picks a pedell; their answers for the upcoming dates are then
   set with radio buttons and "spara".
+- Pedells are added under "Ny pedell" with an id (pedell N is shown as
+  "N.0"; the next free number is suggested) and a name of at most 50
+  characters: Swedish letters a–ö, spaces and hyphens.
 - Dates are added ("Nytt datum", YYYY-MM-DD) and removed ("Radera datum");
   only dates in the current year. Removing a date removes its answers.
 

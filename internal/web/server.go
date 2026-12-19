@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -30,10 +31,6 @@ var staticFS embed.FS
 
 // Statuses a pedell can answer for a date, in the order they are offered.
 var Statuses = []string{"ja", "nej", "kanske"}
-
-// firstYear is when pedell 1.0 began: pedell N.0 exists once N full years
-// have passed since then.
-var firstYear = time.Date(1992, time.July, 1, 0, 0, 0, 0, time.Local)
 
 const isoDate = "2006-01-02"
 
@@ -109,6 +106,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /attendance", s.setAttendance)
 	mux.HandleFunc("POST /dates", s.addDate)
 	mux.HandleFunc("POST /dates/delete", s.deleteDate)
+	mux.HandleFunc("POST /pedells", s.addPedell)
 	if s.base == "" {
 		return recoverer(securityHeaders(sameOrigin(mux)))
 	}
@@ -118,15 +116,6 @@ func (s *Server) Handler() http.Handler {
 	outer.Handle(s.base+"/", http.StripPrefix(s.base, mux))
 	outer.Handle("GET "+s.base, http.RedirectHandler(s.base+"/", http.StatusMovedPermanently))
 	return recoverer(securityHeaders(sameOrigin(outer)))
-}
-
-// pedellCount is the number of pedells today: full years since firstYear.
-func pedellCount(now time.Time) int {
-	n := now.Year() - firstYear.Year()
-	if now.Month() < firstYear.Month() || (now.Month() == firstYear.Month() && now.Day() < firstYear.Day()) {
-		n--
-	}
-	return n
 }
 
 func (s *Server) today() string { return s.Now().Format(isoDate) }
@@ -143,7 +132,7 @@ type column struct {
 }
 
 type row struct {
-	Pedell int
+	Pedell db.Pedell
 	Cells  []cell
 }
 
@@ -158,19 +147,24 @@ type editRow struct {
 }
 
 type pageData struct {
-	Columns  []column
-	Rows     []row
-	Totals   []cell
-	Pedells  []int
-	Selected int
-	Edit     []editRow
-	Error    string
+	Columns    []column
+	Rows       []row
+	Totals     []cell
+	Pedells    []db.Pedell
+	Selected   *db.Pedell
+	SelectedID int64 // Selected.ID, or 0
+	Edit       []editRow
+	NextID     int64 // suggested id for "Ny pedell"
+	Error      string
 }
 
 // errorMessages are the only messages ?error= can show.
 var errorMessages = map[string]string{
-	"date": "Ogiltigt datum, skriv det som ÅÅÅÅ-MM-DD.",
-	"year": "Datumet måste vara i år.",
+	"date":  "Ogiltigt datum, skriv det som ÅÅÅÅ-MM-DD.",
+	"year":  "Datumet måste vara i år.",
+	"id":    "Id måste vara ett heltal större än 0.",
+	"taken": "Det finns redan en pedell med det id:t.",
+	"name":  "Namnet måste vara 1–50 tecken: bokstäver a–ö, mellanslag och bindestreck.",
 }
 
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
@@ -187,14 +181,16 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	count := pedellCount(s.Now())
-	status := map[int]map[string]string{} // pedell → date → status
-	visitors := map[string]int{}          // dates that have any answer → number of "ja"
+	pedells, err := s.q.ListPedells(ctx)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	status := map[int64]map[string]string{} // pedell → date → status
+	visitors := map[string]int{}            // dates that have any answer → number of "ja"
 	for _, a := range answers {
-		p := int(a.Pedell)
-		if p < 1 || p > count {
-			continue
-		}
+		p := a.Pedell
 		if status[p] == nil {
 			status[p] = map[string]string{}
 		}
@@ -206,7 +202,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		visitors[a.Date] = n
 	}
 
-	data := pageData{Error: errorMessages[r.URL.Query().Get("error")]}
+	data := pageData{Pedells: pedells, NextID: 1, Error: errorMessages[r.URL.Query().Get("error")]}
 	for _, d := range dates {
 		t, err := time.ParseInLocation(isoDate, d, time.Local)
 		if err != nil {
@@ -215,11 +211,11 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		}
 		data.Columns = append(data.Columns, column{Date: d, Short: t.Format("2/1"), Weekday: weekdays[t.Weekday()]})
 	}
-	for p := 1; p <= count; p++ {
-		data.Pedells = append(data.Pedells, p)
+	for _, p := range pedells {
+		data.NextID = max(data.NextID, p.ID+1)
 		rw := row{Pedell: p}
 		for _, c := range data.Columns {
-			v := status[p][c.Date]
+			v := status[p.ID][c.Date]
 			if v == "" {
 				v = "-"
 			}
@@ -229,12 +225,18 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Totals = totals(data.Columns, visitors)
 
-	if p, err := strconv.Atoi(r.URL.Query().Get("pedell")); err == nil && p >= 1 && p <= count {
-		data.Selected = p
+	if id, err := strconv.ParseInt(r.URL.Query().Get("pedell"), 10, 64); err == nil {
+		for i := range pedells {
+			if pedells[i].ID == id {
+				data.Selected, data.SelectedID = &pedells[i], id
+			}
+		}
+	}
+	if p := data.Selected; p != nil {
 		for _, c := range data.Columns {
 			e := editRow{column: c}
 			for _, st := range Statuses {
-				e.Choices = append(e.Choices, choice{Status: st, Checked: status[p][c.Date] == st})
+				e.Choices = append(e.Choices, choice{Status: st, Checked: status[p.ID][c.Date] == st})
 			}
 			data.Edit = append(data.Edit, e)
 		}
@@ -288,12 +290,19 @@ func totals(cols []column, visitors map[string]int) []cell {
 }
 
 func (s *Server) setAttendance(w http.ResponseWriter, r *http.Request) {
-	p, err := strconv.Atoi(r.PostFormValue("pedell"))
-	if err != nil || p < 1 || p > pedellCount(s.Now()) {
+	ctx := r.Context()
+	p, err := strconv.ParseInt(r.PostFormValue("pedell"), 10, 64)
+	if err == nil {
+		_, err = s.q.GetPedell(ctx, p)
+	}
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange) {
 		http.Error(w, "Okänd pedell", http.StatusBadRequest)
 		return
 	}
-	ctx := r.Context()
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
 	err = s.inTx(ctx, func(q *db.Queries) error {
 		dates, err := q.DatesFrom(ctx, s.today())
 		if err != nil {
@@ -304,7 +313,7 @@ func (s *Server) setAttendance(w http.ResponseWriter, r *http.Request) {
 			if !validStatus(st) {
 				continue
 			}
-			if err := q.SetAttendance(ctx, db.SetAttendanceParams{Date: d, Pedell: int64(p), Status: st}); err != nil {
+			if err := q.SetAttendance(ctx, db.SetAttendanceParams{Date: d, Pedell: p, Status: st}); err != nil {
 				return err
 			}
 		}
@@ -314,7 +323,51 @@ func (s *Server) setAttendance(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/?pedell="+strconv.Itoa(p))
+	s.redirect(w, r, "/?pedell="+strconv.FormatInt(p, 10))
+}
+
+// maxNameLen is the longest pedell name, in characters.
+const maxNameLen = 50
+
+// validName reports whether a pedell name is 1–50 characters of Swedish
+// letters (a–z, å, ä, ö in either case), spaces and hyphens, with at least
+// one letter.
+func validName(name string) bool {
+	n, letters := 0, 0
+	for _, c := range name {
+		n++
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', strings.ContainsRune("åäöÅÄÖ", c):
+			letters++
+		case c == ' ' || c == '-':
+		default:
+			return false
+		}
+	}
+	return letters > 0 && n <= maxNameLen
+}
+
+func (s *Server) addPedell(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(strings.TrimSpace(r.PostFormValue("id")), 10, 64)
+	if err != nil || id < 1 {
+		s.redirect(w, r, "/?error=id")
+		return
+	}
+	name := strings.Join(strings.Fields(r.PostFormValue("name")), " ")
+	if !validName(name) {
+		s.redirect(w, r, "/?error=name")
+		return
+	}
+	n, err := s.q.AddPedell(r.Context(), db.AddPedellParams{ID: id, Name: name})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if n == 0 {
+		s.redirect(w, r, "/?error=taken")
+		return
+	}
+	s.redirect(w, r, "/?pedell="+strconv.FormatInt(id, 10))
 }
 
 func validStatus(st string) bool {

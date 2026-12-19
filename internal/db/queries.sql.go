@@ -18,6 +18,23 @@ func (q *Queries) AddDate(ctx context.Context, date string) error {
 	return err
 }
 
+const addPedell = `-- name: AddPedell :execrows
+INSERT INTO pedells (id, name) VALUES (?, ?) ON CONFLICT (id) DO NOTHING
+`
+
+type AddPedellParams struct {
+	ID   int64
+	Name string
+}
+
+func (q *Queries) AddPedell(ctx context.Context, arg AddPedellParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, addPedell, arg.ID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const attendanceFrom = `-- name: AttendanceFrom :many
 SELECT date, pedell, status FROM attendance WHERE date >= ? ORDER BY date, pedell
 `
@@ -82,6 +99,44 @@ func (q *Queries) DeleteDate(ctx context.Context, date string) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const getPedell = `-- name: GetPedell :one
+SELECT id, name FROM pedells WHERE id = ?
+`
+
+func (q *Queries) GetPedell(ctx context.Context, id int64) (Pedell, error) {
+	row := q.db.QueryRowContext(ctx, getPedell, id)
+	var i Pedell
+	err := row.Scan(&i.ID, &i.Name)
+	return i, err
+}
+
+const listPedells = `-- name: ListPedells :many
+SELECT id, name FROM pedells ORDER BY id
+`
+
+func (q *Queries) ListPedells(ctx context.Context) ([]Pedell, error) {
+	rows, err := q.db.QueryContext(ctx, listPedells)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Pedell{}
+	for rows.Next() {
+		var i Pedell
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setAttendance = `-- name: SetAttendance :exec

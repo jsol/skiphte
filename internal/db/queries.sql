@@ -13,3 +13,12 @@ SELECT date, pedell, status FROM attendance WHERE date >= ? ORDER BY date, pedel
 -- name: SetAttendance :exec
 INSERT INTO attendance (date, pedell, status) VALUES (?, ?, ?)
 ON CONFLICT (date, pedell) DO UPDATE SET status = excluded.status;
+
+-- name: ListPedells :many
+SELECT id, name FROM pedells ORDER BY id;
+
+-- name: GetPedell :one
+SELECT id, name FROM pedells WHERE id = ?;
+
+-- name: AddPedell :execrows
+INSERT INTO pedells (id, name) VALUES (?, ?) ON CONFLICT (id) DO NOTHING;

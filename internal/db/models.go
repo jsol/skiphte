@@ -13,3 +13,8 @@ type Attendance struct {
 type Date struct {
 	Date string
 }
+
+type Pedell struct {
+	ID   int64
+	Name string
+}
